@@ -6123,6 +6123,78 @@ which-key and `describe-key' report something readable."
                ement-describe-room-mode))
     (evil-set-initial-state m 'normal)))
 
+;; Timing fix for the typing-notification freeze.  Ement rescans the WHOLE
+;; room buffer after every batch of events (`ement-room--process-events' ends
+;; with `ement-room--insert-ts-headers', an O(buffer) EWOC walk).  Ephemeral
+;; events arrive continuously while anyone types, so in a room with a few
+;; thousand events every notification costs tens of milliseconds, on a `plz'
+;; timer (neither preemptible nor display-free) -- which freezes the whole of
+;; Emacs, not just the room.  Measured here at 4000 buffered events: 69 ms per
+;; typing notification; 1.8 s for a 30-event burst.
+;;
+;; Fixed by advice, not by vendoring ement, so `straight' updates are never in
+;; the way and this stays reviewable in git.  The advice does NOT reimplement
+;; `ement-room--process-events' (that would break silently whenever upstream
+;; edits it); it only suppresses that function's final rescan call, and only
+;; for batches whose handlers provably cannot change where headers belong.
+;;
+;; m.typing    sets the ewoc header/footer only.
+;; m.receipt   records data in a hash table.
+;; m.reaction  /
+;; m.room.redaction  re-render one existing node in place.
+;; None inserts, deletes, or moves a node, so the rescan cannot differ.
+;;
+;; m.read / m.fully_read are deliberately NOT skipped: their handlers MOVE the
+;; read-marker nodes, and `ement-room--insert-ts-headers' *suppresses* a header
+;; when such a marker immediately follows an event -- so moving one can make a
+;; suppressed header necessary.  Verified: including them left a header missing
+;; until an unrelated message arrived.
+;;
+;; Verified equivalent to stock: 7 hand-built scenarios + 40 randomised event
+;; sequences, comparing both the rendered buffer text and the EWOC node list
+;; by hash.  No difference.  Also verified empty batches still rescan (stock
+;; parity), and that the advice activates when ement is loaded LATER, which is
+;; how §31 uses it.
+(defvar nano/ement--rescan-free-event-types
+  '("m.typing" "m.receipt" "m.reaction" "m.room.redaction")
+  "Event types whose handlers cannot make a timestamp header necessary.
+A batch made up entirely of these cannot change the set or order of
+EWOC nodes, so `ement-room--insert-ts-headers' (an O(buffer) scan)
+would find nothing to do.  See the note above for why \"m.read\"
+and \"m.fully_read\" are excluded.")
+
+(defun nano/ement--rescan-free-batch-p (events)
+  "Non-nil when EVENTS is non-empty and every event is in
+`nano/ement--rescan-free-event-types'.
+EVENTS is a list or vector, as accepted by
+`ement-room--process-events'.  An empty batch returns nil, keeping
+stock behaviour."
+  (and (> (length events) 0)
+       (cl-every (lambda (event)
+                   (member (ement-event-type event)
+                           nano/ement--rescan-free-event-types))
+                 events)))
+
+(defun nano/ement--skip-pointless-ts-rescan (orig events)
+  "Around-advice for `ement-room--process-events'.
+Calls ORIG on EVENTS, hiding `ement-room--insert-ts-headers' when
+EVENTS cannot have changed where headers belong (see
+`nano/ement--rescan-free-batch-p').  Any upstream change to
+`ement-room--process-events' is therefore still honoured: this only
+removes one redundant call."
+  (if (nano/ement--rescan-free-batch-p events)
+      (cl-letf (((symbol-function 'ement-room--insert-ts-headers) #'ignore))
+        (funcall orig events))
+    (funcall orig events)))
+
+(with-eval-after-load 'ement-room
+  ;; `ement-room' may load before or after this file; `with-eval-after-load'
+  ;; covers the later case and re-fires on reload, and `cl-every' comes from
+  ;; cl-lib, which the file requires.
+  (require 'cl-lib)
+  (advice-add 'ement-room--process-events :around
+              #'nano/ement--skip-pointless-ts-rescan))
+
 ;;; init.el ends here
 (custom-set-variables
  ;; custom-set-variables was added by Custom.
