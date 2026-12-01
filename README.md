@@ -85,7 +85,7 @@ SPC leader (evil normal/visual/motion + `C-SPC` everywhere):
 | `SPC w /` / `SPC w -` | `split-window-right` / `split-window-below` |
 | `SPC w d` / `SPC w m` | `delete-window` / `delete-other-windows` |
 | `SPC w h/j/k/l` | `evil-window-*` |
-| `SPC q q` / `SPC q Q` | `save-buffers-kill-terminal` / `kill-emacs` |
+| `SPC q q` / `SPC q Q` | close frame (emacsclient: client only) / `kill-emacs` |
 | `SPC s s` | `isearch-forward` |
 
 ## OpenCode

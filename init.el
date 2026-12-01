@@ -559,6 +559,10 @@ Fresh buffer defaults to `org-mode'."
 ;; frameset (var/desktop/).  Quit-only save (`desktop-auto-save-timeout'
 ;; nil); kill-hook re-save also silent.  Restart keeps --init-directory
 ;; since builtin `restart-emacs' re-execs same argv.
+;; SPC q q closes the CURRENT FRAME, not Emacs: an emacsclient frame
+;; kills only its client (server survives); with several frames open the
+;; selected one is merely deleted; only when it is the last visible frame
+;; on its terminal does Emacs exit — and only that path saves the desktop.
 ;; Tab-bar MUST be on BEFORE `desktop-save-mode' reads, else frameset
 ;; restores without tabs (workspaces lost).  Both autoload; no `require'.
 (tab-bar-mode 1)
@@ -630,18 +634,45 @@ instead of overwriting; quit still proceeds."
   (let ((desktop-save t)) ; kill-hook re-save also silent, no second prompt
     (restart-emacs)))
 
-(defun nano/quit-save-silently ()
-  "Save desktop silently, then quit (still prompts for unsaved files).
-Desktop conflict skips save, quit proceeds.  Bound to SPC q q."
-  (interactive)
-  (nano/desktop-save-silently)
-  (let ((desktop-save t)) ; kill-hook re-save also silent
-    (save-buffers-kill-terminal)))
+(defun nano/quit-save-silently (&optional arg)
+  "Save desktop silently, then close THIS FRAME rather than Emacs.
+A frame opened by `emacsclient' kills only that client connection, so
+the server and any other client keep running.  A frame Emacs cannot do
+without (the last visible one on its terminal) has nothing left to
+show, so Emacs exits the normal way and still prompts for unsaved
+files.  Desktop conflict skips save, the close proceeds.
+Bound to SPC q q."
+  (interactive "P")
+  (let ((frame (selected-frame)))
+    (cond
+     ;; emacsclient frame: drop the client connection, keep the server.
+     ;; `save-buffers-kill-terminal' already does exactly this: with a
+     ;; `client' parameter it asks about unsaved files and deletes the
+     ;; client, never Emacs.  No desktop save here: the session is still
+     ;; live in the server, and writing one would leave a lock file owned
+     ;; by a running Emacs that blocks the next plain GUI start.
+     ((frame-parameter frame 'client)
+      (save-buffers-kill-terminal arg))
+     ;; Another frame remains to fall back on: delete just this one.  No
+     ;; desktop save either, for the same lock reason; the eventual real
+     ;; quit records the final frames.  `frame-deletable-p' covers most
+     ;; refusals but not all (a drag-and-drop, an odd minibuffer owner), so
+     ;; the delete is guarded: if it still fails, this branch is skipped and
+     ;; Emacs exits below instead of silently doing nothing.
+     ((and (frame-deletable-p frame)
+           (condition-case nil (progn (delete-frame frame) t) (error nil)))
+      nil)
+     ;; Last visible frame on this terminal: Emacs cannot run frameless,
+     ;; so exit exactly as before (prompts for unsaved files).
+     (t
+      (nano/desktop-save-silently)
+      (let ((desktop-save t)) ; kill-hook re-save also silent
+        (save-buffers-kill-terminal arg))))))
 
 (define-key spacemacs-leader-map (kbd "q q") 'nano/quit-save-silently)
 (define-key spacemacs-leader-map (kbd "q Q") 'kill-emacs)
 (define-key spacemacs-leader-map (kbd "q r") 'nano/restart-emacs-restore)
-(which-key-add-key-based-replacements "SPC q q" "quit"
+(which-key-add-key-based-replacements "SPC q q" "close frame"
   "SPC q r" "restart")
 
 ;; 5d2. Special-buffer window restore — org-agenda.
