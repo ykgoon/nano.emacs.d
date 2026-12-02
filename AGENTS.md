@@ -121,3 +121,23 @@ Emacs distro on [rougier/nano-emacs](https://github.com/rougier/nano-emacs), man
 - Future features needing UX/UI design — learn from Spacemacs as primary reference (mnemonic SPC leader, which-key, transient states, layer organization).
 - Spacemacs impl at `~/spacemacs.emacs.d` — read-only reference. Inspect via `Read`/`Grep` (e.g., `core/core-keybindings.el`, `core/core-documentation.el`, `layers/`); never `Edit`/`Write` there. Complements Launch rule: `~/spacemacs.emacs.d` hosts Spacemacs distro — do not modify, read only.
 - This repo currently minimal (`init.el` already seeds `spacemacs-leader-map` + `which-key`); future builds extend that pattern while staying light.
+
+## Ement M_BAD_JSON diagnosis (2026-11-27)
+- Symptom: sending a message → `Error running timer 'plz--respond': (ement-api-error "400: M_BAD_JSON: Failed to deserialize request.")`.
+- Root cause: NOT the message send itself. On send, ement cancels the typing notification (`ement-room--send-typing ... :typing nil`, ement-room.el ~line 1157). With Emacs 31 `json-encode` defaults (`json-null` = `nil` → `null`), the body is `{"typing":null,"timeout":20000}`. Strict homeservers (continuwuity/conduwuity) reject `null` for the boolean `typing` → 400 M_BAD_JSON. Same failure fires from the 15s typing timer only if the timer path ever passes nil — the send-cancel path is the one that always does.
+- Upstream: alphapapa/ement.el issue #335 (same error class on continuwuity; maintainer's suggested fix binds `json-false` = nil locally). NOT yet fixed upstream; installed ement is 0.18pre0.20251117 (straight, synced 2026-07-08).
+- Fix options: (a) advice `ement-room--send-typing` :around to bind `json-false` = nil around the call (matches upstream's suggested patch); (b) upstream patch when released.
+- Server: YK's homeserver runs continuwuity (strict JSON deserialization; Postel's-law violations rejected).
+
+
+## org-brain (§32)
+- `SPC o b` = org-brain in ANY buffer; `, N` = the same nine keys in org buffers (`b` is babel, §16c). One table `nano/org-brain-bindings` binds both surfaces; edit bindings there only.
+- Keys: `v` visualize, `g` goto, `c` add child, `p` add parent, `f` add friend, `r` add resource, `R` refile, `x` delete entry, `a` agenda. `SPC t b` toggles `nano/org-brain-follow-mode` (re-visualize on brain-file visit, per-buffer).
+- Deliberately cut (plan approval): Spacemacs' goto-child/parent/friend trio (duplicates of `org-brain-goto`), `add-child-headline` on SPC (stock `h` inside the visualize buffer), and `SPC m B` entirely.
+- `org-brain-delete-links` does NOT exist upstream — the remove-* family (`C`/`P`/`F` + remove commands) lives in the visualize buffer's stock single-key map.
+- `org-directory` is set to `nano/org-directory` in §32a BEFORE org-brain loads: the package's `defcustom org-brain-path` expands "brain" against `org-directory` at load time. Brain root = `~/Dropbox/org/brain`, created lazily via `nano/org-brain-ensure-dirs` (gated on `nano/org-ensure-directory`).
+- Visualize buffer: evil normal state via `nano/org-brain-seed-evil` (special-mode defaults to emacs state otherwise). Stock single-key map kept as-is; added RET = `org-brain-visualize-entry-at-pt` and `?` = which-key. Letters match SPC keys where they overlap (p/c/f/r).
+- Window pinning: `nano/org-brain-pin-a` :around on `pop-to-buffer-same-window`, ONLY when target is `*org-brain*` — an overriding action beats §6f's display-buffer-alist scratch routing. A GLOBAL `display-buffer-overriding-action` would pin every display call (minibuffer lists, help, magit); never make it global (§21d bug class).
+- Completion: `nano/org-brain-completing-read-a` :around on `org-brain-completing-read` wraps its CHOICES in `completion-table-with-metadata` (category . org-brain-entry). §21d's `nano/org-roam--fido-in-roam-p` now accepts BOTH `org-roam-node` and `org-brain-entry`, so brain prompts get the same ghost-highlight RET/TAB/nav contract with zero new completion code. TTY-verified (tmux): category active, plain RET submits the typed literal even when a candidate is highlighted.
+- In-Emacs timers cannot drive minibuffer keys in batch/-nw runs (they never fire once a prompt waits) — drive tests with `tmux new-session -d … emacs -nw` + `tmux send-keys`, recording to a file via `nano/tty-report`-style immediate writes. See the §32 header note.
+- `SPC f e r`-safe: bindings overwrite, advices carry `(name . …)` properties.

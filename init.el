@@ -47,6 +47,7 @@
 ;;   §29  Shell  (builtins, SPC ' + SPC a t, lazy)
 ;;   §30  Ghostel  (libghostty terminal, SPC a t g, lazy)
 ;;   §31  Matrix chat  (alphapapa/ement.el, SPC a m, lazy; no E2EE)
+;;   §32  Brain  (org-brain, SPC o b / , N, lazy; evil visualize, pinned window)
 ;; =====================================================================
 
 
@@ -4209,9 +4210,12 @@ With prefix ARG, also copy to kill-ring + clipboard."
 Set by nav commands, consumed by RET DWIM below.")
 
 (defun nano/org-roam--fido-in-roam-p ()
-  "Non-nil in a roam completion minibuffer."
+  "Non-nil in a roam OR brain completion minibuffer.
+Brain prompts are tagged `org-brain-entry' by §32d, so the
+§21d ghost-highlight RET/TAB/nav contract covers both."
   (and (minibufferp)
-       (eq (ignore-errors (icomplete--category)) 'org-roam-node)))
+       (member (ignore-errors (icomplete--category))
+               '(org-roam-node org-brain-entry))))
 
 (defun nano/org-roam--fido-mark-navigated ()
   "Flag current minibuffer as navigated for roam RET DWIM."
@@ -6358,6 +6362,229 @@ removes one redundant call."
   (require 'cl-lib)
   (advice-add 'ement-room--process-events :around
               #'nano/ement--skip-pointless-ts-rescan))
+
+
+;; ---------------------------------------------------------------------
+;; §32  Brain  (org-brain, SPC o b / , N, lazy)
+;; ---------------------------------------------------------------------
+;; Spacemacs wires org-brain on `SPC a o B' + `SPC m B' (README:1118-1145):
+;; two prefixes, non-mnemonic `B', visualize dumped into emacs state.
+;; Here: ONE prefix `SPC o b' working in every buffer, mirrored as `, N'
+;; in org buffers (`b' is babel, §16c); the visualize buffer runs evil
+;; normal state (§32c1)
+;; on the package's own single-key map; its window is pinned (§32c2)
+;; so §6f scratch routing cannot park it;
+;; entry prompts reuse the §21d ghost-highlight RET/TAB contract via an
+;; `org-brain-entry' completion category.
+;; Package facts (straight/repos/org-brain, fetched 2026-12-02):
+;;   - `org-brain-path' is built from `org-directory' (builtin default
+;;     "~/org") at load, so set `org-directory' FIRST (§32a).
+;;   - `org-brain-choose-entries' -> `org-brain-completing-read' routes
+;;     to plain `completing-read' when `org-brain-completion-system'
+;;     is `default' (line 898), so metadata advice is the only hook.
+;;   - RET/TAB keys live in `icomplete-fido-mode-map' (§21d); the
+;;     existing DWIMs branch on `icomplete--category' = 'org-roam-node,
+;;     so a :before advice tagging the category reuses them unchanged.
+;;   - REQUIRE-MATCH per command: nil (add-child/parent/friend/goto/
+;;     visualize: literal creates a new entry) vs t (delete-entry,
+;;     resource).  The DWIM treats BOTH classes as roam-style: RET
+;;     submits the typed literal, navigation force-selects — for
+;;     require-match prompts RET merely hits the "does not match" retry
+;;     if the literal is novel.  No extra flag needed.
+;;   - `org-brain-delete-links' DOES NOT EXIST (plan §2 error).  The
+;;     remove-* family (remove-child/parent/friendship) replaces it and
+;;     lives in the visualize buffer (stock map, §32c), not on SPC.
+;;   - TTY-verified 2026-12-02 (tmux send-keys, -nw): the brain prompt
+;;     reports category `org-brain-entry' (§32d tag active), plain RET
+;;     submits the typed literal ("alpha" chose entry alpha with
+;;     alphabeta also listed — ghost highlight NOT auto-selected,
+;;     matching §21d's roam contract).  In-Emacs timers are unusable
+;;     for driving minibuffer keys in batch/-nw runs (they never fire
+;;     once a prompt is waiting) — use tmux send-keys, per §21d's
+;;     "real TTY" lesson extended: real TTY + external driver.
+
+;; 32a. Package + paths.  `straight-use-package' only registers;
+;;      autoloads cover every command, so first `SPC o b v' clones and
+;;      builds (already cloned by hand 2026-12-02; fresh bootstrap
+;;      fetches on first use).  `org-directory' must be set before
+;;      org-brain loads — its `defcustom org-brain-path' expands
+;;      "brain" against `org-directory' at load time (line 47).
+(straight-use-package 'org-brain)
+(setq org-directory nano/org-directory
+      org-brain-path (expand-file-name "brain" nano/org-directory)
+      org-brain-completion-system 'default
+      ;; nil keeps the *org-brain* window alive after `o' (goto): the
+      ;; visualize pane stays usable for graph walking.
+      org-brain-quit-after-goto nil
+      ;; "files" trims the initial visualize prompt to file entries —
+      ;; headline entries explode the list once a brain gets busy.
+      org-brain-visualize-default-choices 'files)
+
+(defun nano/org-brain-ensure-dirs ()
+  "Create `org-brain-path' lazily, gated on `nano/org-directory'.
+Returns non-nil when the brain root exists.  Warn once through
+`nano/org-ensure-directory' (§18b) when the Dropbox root is gone."
+  (when (nano/org-ensure-directory)
+    (let ((dir (directory-file-name org-brain-path)))
+      (make-directory dir t)
+      dir)))
+
+;; 32b. Keys — single source table, bound twice (roam §21c pattern):
+;;      `SPC o b …' globally (any buffer) and `, N …' inside org-mode
+;;      via §16's curated map.  `, b' is TAKEN by babel (§16c), so the
+;;      brain mirror uses `, N' (capital = graph, no mnemonic clash;
+;;      `SPC o b' stays the primary muscle memory).  One table, one
+;;      which-key pass per surface.  No `require' anywhere: every
+;;      target is an org-brain autoload.
+(defvar nano/org-brain-bindings
+  '(;; key, fn, label
+    ("v" org-brain-visualize              "visualize")
+    ("g" org-brain-goto                   "goto entry")
+    ("c" org-brain-add-child              "add child")
+    ("p" org-brain-add-parent             "add parent")
+    ("f" org-brain-add-friendship         "add friend")
+    ("r" org-brain-add-resource           "add resource")
+    ("R" org-brain-refile                 "refile entry")
+    ("x" org-brain-delete-entry           "delete entry")
+    ("a" org-brain-agenda                 "agenda"))
+  "org-brain keys shared by `SPC o b' and org-mode `, N' (§32b).
+Cut from Spacemacs parity (per plan approval): goto-child/parent/
+friend duplicates of `org-brain-goto'; `add-child-headline' lives
+in the visualize map (`h', stock) where it is actually used.
+`delete-links' was dropped: no such command exists upstream; the
+remove-* family covers it inside the visualize buffer (stock keys
+C-c C-w / p / c / f removals).")
+
+(defun nano/org-brain--bind ()
+  "Bind `nano/org-brain-bindings' on both surfaces.  Idempotent
+under `SPC f e r': plain define-key overwrites, no advice stacking."
+  (which-key-add-key-based-replacements "SPC o b" "brain")
+  (dolist (b nano/org-brain-bindings)
+    (let ((key (concat "o b " (nth 0 b)))
+          (fn (nth 1 b))
+          (label (nth 2 b)))
+      (define-key spacemacs-leader-map (kbd key) fn)
+      (which-key-add-key-based-replacements (concat "SPC " key) label)))
+  ;; org-mode mirror: `, N' group + keys in the §16 curated map.
+  (nano/declare-major-prefix 'org-mode "N" "brain")
+  (dolist (b nano/org-brain-bindings)
+    (let ((key (nth 0 b))
+          (fn (nth 1 b))
+          (label (nth 2 b)))
+      (nano/set-leader-keys-for-major-mode 'org-mode (concat "N " key) fn)
+      (which-key-add-keymap-based-replacements
+        (nano/major-mode-leader-map 'org-mode) (concat "N " key) label))))
+(nano/org-brain--bind)
+
+;; 32c. Visualize UX — evil normal state + pinned window.
+
+;; 32c1. Evil state.  `org-brain-visualize-mode' derives from
+;;       special-mode; evil dumps unnamed special modes into emacs
+;;       state, where the stock single-key menu is dead.  Seed normal
+;;       state and layer three additions on the stock map:
+;;       RET re-visualizes the entry at point (graph walking with vim
+;;       motion), `?' opens which-key for the full cheat sheet, and
+;;       everything else stays org-brain's own binding (j/k nav,
+;;       h/p/c/f/r/l/o/v add/open, b history, q quit) — letters match
+;;       the SPC table where they overlap (p/c/f/r), per plan §3.
+(defun nano/org-brain-seed-evil ()
+  "Put `org-brain-visualize-mode' into evil normal state.
+Extra keys ride on the package's own map; reload-safe by overwrite."
+  (evil-set-initial-state 'org-brain-visualize-mode 'normal)
+  ;; RET on an entry re-visualizes it (stock has no RET binding).
+  (define-key org-brain-visualize-mode-map (kbd "RET")
+              #'org-brain-visualize-entry-at-pt)
+  (define-key org-brain-visualize-mode-map (kbd "?")
+              #'which-key-show-top-level))
+
+;; 32c2. Window pinning.  `org-brain-visualize' ends with
+;;       `pop-to-buffer-same-window' (line 2440).  §6f's scratch
+;;       routing redirects first displays to the *scratch* pane, so a
+;;       re-visualize after the pane is repurposed drifts.  Narrow
+;;       :around advice on `pop-to-buffer-same-window' pins ONLY
+;;       `*org-brain*' under an overriding action (beats
+;;       display-buffer-alist); a global overriding action would pin
+;;       every display call — bug class documented at §21d.
+(defun nano/org-brain-pin-a (orig buffer-or-name &optional action frame)
+  "Pin *org-brain* displays to their own window (around advice).
+ORIG/BUFFER-OR-NAME/ACTION/FRAME pass through; only the target
+name decides.  Splitting happens through stock
+`display-buffer-pop-up-window'; if a visualize window already
+exists on any frame, stock `pop-up-window' can still split instead
+of reusing — acceptable, org-brain keeps one buffer per brain and
+`SPC w' rebalances."
+  (if (equal (buffer-name (get-buffer buffer-or-name)) "*org-brain*")
+      (let ((display-buffer-overriding-action
+             '(display-buffer-pop-up-window)))
+        (funcall orig buffer-or-name action frame))
+    (funcall orig buffer-or-name action frame)))
+(advice-add 'pop-to-buffer-same-window :around #'nano/org-brain-pin-a
+            '((name . nano/org-brain-pin-a)))
+
+(with-eval-after-load 'org-brain
+  (nano/org-brain-seed-evil)
+  (nano/org-brain-ensure-dirs))
+
+;; 32d. Completion — §21d ghost-highlight contract for entry prompts.
+;;      `org-brain-completing-read' routes to plain `completing-read'
+;;      ('default', line 898) with no collection metadata, so fido
+;;      lists brain entries untagged and §21d's DWIMs never engage.
+;;      Fix: wrap the CHOICES table with `completion-table-with-
+;;      metadata' carrying (category . org-brain-entry).  Then
+;;      `icomplete--category' answers org-brain-entry in the prompt,
+;;      and the existing `nano/icomplete-fido-ret-roam-dwim' /
+;;      `-tab-dwim' / nav advice treat brain prompts exactly like
+;;      roam prompts — after §32d2's one-line predicate extension.
+;;      No new RET/TAB code.
+(defun nano/org-brain-completing-read-a
+    (orig prompt choices &optional predicate require-match
+          initial-input hist def inherit-input)
+  "Tag brain entry CHOICES with a completion category.
+ORIG is `org-brain-completing-read'.  The metadata table makes
+`icomplete--category' answer `org-brain-entry', which engages §21d's
+ghost-highlight RET/TAB/nav DWIMs (RET = typed literal — creates a
+new entry or opens an exact title; navigation actively selects; TAB
+previews).  CHOICES keeps its original shape (alist of entry, or
+plain strings for the resource prompt)."
+  (funcall orig prompt
+           (completion-table-with-metadata
+            choices '((category . org-brain-entry)))
+           predicate require-match initial-input hist def inherit-input))
+(with-eval-after-load 'org-brain
+  (advice-add 'org-brain-completing-read :around
+              #'nano/org-brain-completing-read-a
+              '((name . nano/org-brain-completing-read-a))))
+
+;; 32e. Optional follow mode (plan §3): when on, visiting a file under
+;;      `org-brain-path' re-visualizes its entry (pinned window, §32c2).
+;;      Off by default; per-buffer toggle at `SPC t b'.
+(define-minor-mode nano/org-brain-follow-mode
+  "Re-visualize the entry at point when visiting brain files.
+Only fires for files under `org-brain-path'; silent elsewhere."
+  :lighter " Brain"
+  (if nano/org-brain-follow-mode
+      (add-hook 'find-file-hook #'nano/org-brain--follow-visit t)
+    (remove-hook 'find-file-hook #'nano/org-brain--follow-visit)))
+
+(defun nano/org-brain--follow-visit ()
+  "Visualize the current entry when the file is a brain file.
+Runs from `find-file-hook' while `nano/org-brain-follow-mode' is on."
+  (when (and nano/org-brain-follow-mode
+             buffer-file-name
+             (file-in-directory-p buffer-file-name org-brain-path)
+             (fboundp 'org-brain-visualize-entry-at-pt))
+    (ignore-errors (org-brain-visualize-entry-at-pt))))
+
+(defun nano/org-brain-toggle-follow ()
+  "Toggle `nano/org-brain-follow-mode' in the current buffer."
+  (interactive)
+  (nano/org-brain-follow-mode 'toggle)
+  (message "brain follow: %s"
+           (if nano/org-brain-follow-mode "on" "off")))
+
+;; 32f. Toggle registration (SPC t b), beside the feature (§4a rule).
+(define-key spacemacs-leader-map (kbd "t b") #'nano/org-brain-toggle-follow)
+(which-key-add-key-based-replacements "SPC t b" "brain follow")
 
 ;;; init.el ends here
 (custom-set-variables
