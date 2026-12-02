@@ -41,6 +41,8 @@
 ;;                        default model = nano/opencode-default-model, 27d;
 ;;                        session minimap on SPC a c l, 27i)
 ;;   §27i Session minimap  (SPC a c l, read-only roster)
+;;   §27j Skill invocation  (, k in session buffers; TEMPORARY —
+;;                        remove if the package grows native support)
 ;;   §28  Indentation  (global 2 spaces, Python 4)
 ;;   §29  Shell  (builtins, SPC ' + SPC a t, lazy)
 ;;   §30  Ghostel  (libghostty terminal, SPC a t g, lazy)
@@ -5022,13 +5024,16 @@ the whole client for a shell-out."
                                      "gd" 'opencode-magit-session-diff
                                      "gt" 'opencode-magit-turn-diff
                                      "i"  'opencode-command
+                                     "k"  'nano/opencode-skill
                                      "t"  'opencode-session-toggle-reasoning
                                      "b"  'opencode-session-background
                                      "x"  'opencode-session-interrupt)
 ;; Reload-safe: the curated map survives `SPC f e r', so the removed
-;; `cs' leaf and `c' prefix must be unbound here or stale keys linger.
+;; `cs' leaf, `c' prefix, and the old `sk' leaf must be unbound here or
+;; stale keys linger.
 (define-key (nano/major-mode-leader-map 'opencode-session-mode) (kbd "cs") nil)
 (define-key (nano/major-mode-leader-map 'opencode-session-mode) (kbd "c") nil)
+(define-key (nano/major-mode-leader-map 'opencode-session-mode) (kbd "sk") nil)
 
 (which-key-add-keymap-based-replacements
   (nano/major-mode-leader-map 'opencode-session-mode)
@@ -5042,7 +5047,8 @@ the whole client for a shell-out."
   "m0" "clear variant"
   "go" "changed worktrees" "gs" "magit status"
   "gd" "session diff" "gt" "turn diff"
-  "i" "slash command" "t" "toggle thinking"
+  "i" "slash command" "k" "skill"
+  "t" "toggle thinking"
   "b" "background work" "x" "interrupt")
 
 (defun nano/opencode-setup-major-leader ()
@@ -5345,7 +5351,7 @@ any more, forget the notified ids so a fresh request notifies again."
     (clrhash nano/opencode--notified)))
 
 (defun nano/opencode--api-check ()
-  "Warn when a package symbol §27d–h relies on has changed.
+  "Warn when a package symbol §27d–j relies on has changed.
 Advice on a missing symbol succeeds silently in Emacs 31 and disables a
 whole section without a trace -- which is exactly what happened to the
 first attempt at 27d–h, written against the deleted v1 API."
@@ -5359,12 +5365,18 @@ first attempt at 27d–h, written against the deleted v1 API."
                  opencode-session-id
                  opencode-session-title
                  opencode-session-info
-                 opencode-session--event-data))
+                 opencode-session--event-data
+                 opencode-request
+                 opencode-session--ensure-connection
+                 opencode-client--unwrap
+                 opencode-client--path
+                 opencode-client-format-error))
     (unless (fboundp sym)
       (display-warning
        'nano (format "emacs-opencode API changed: %s missing" sym))))
   (dolist (var '(opencode-session--buffers
-                 opencode-session--subagent-parents))
+                 opencode-session--subagent-parents
+                 opencode-session--session))
     (unless (boundp var)
       (display-warning
        'nano (format "emacs-opencode API changed: %s missing" var)))))
@@ -5905,6 +5917,127 @@ sessions cannot be detected.  Upgrade with `opencode upgrade --major'."
 
 
 ;; ---------------------------------------------------------------------
+;; §27j  Invoke an agent skill  (, k)
+;; ---------------------------------------------------------------------
+;; REMOVE THIS SECTION when emacs-opencode gains native skill
+;; invocation, and drop the `k' key from 27b.  As of the installed
+;; 7f75a01 (2026-10-23) and upstream master 1e632a8 (2026-11-18), the
+;; package only renders skill tool calls and permission requests; it
+;; cannot list or invoke a skill.
+;;
+;; The server already can:
+;;   GET  /api/skill
+;;     -> {location, data: [{id, name, description, autoinvoke, path, content}]}
+;;   POST /api/session/<id>/prompt  {text, skills: [{id}], resume}
+;;     -> admit one user message carrying the skill attachment plus the
+;;        typed input, and schedule agent-loop execution
+;; That is exactly what the TUI submits for a skill: the stable prompt
+;; endpoint takes a `skills' array alongside `text', while the separate
+;; experimental `/api/experimental/session/<id>/skill' endpoint takes
+;; only {id, resume} and cannot carry user input at all.
+;;
+;; No `@' support: the package's only @ handler is for agents, and a
+;; skill may share a name with an agent.  This command selects from the
+;; server catalog explicitly.
+;;
+;; Requests are issued from the session buffer so `opencode-request'
+;; derives the right x-opencode-directory routing header (the shared
+;; connection has no directory of its own).
+
+(defvar nano/opencode-skill-input-history nil
+  "History of optional inputs typed for skill invocations (27j).")
+
+(defun nano/opencode--skill-choices (skills)
+  "Return a `completing-read' alist of (LABEL . ID) for SKILLS."
+  (mapcar (lambda (skill)
+            (let ((id (alist-get 'id skill))
+                  (description (alist-get 'description skill)))
+              (cons (if (and description (not (equal description "")))
+                        (format "%s — %s" id description)
+                      id)
+                    id)))
+          skills))
+
+(defun nano/opencode--fetch-skills (connection callback)
+  "Fetch the skill catalog from CONNECTION and call CALLBACK with it."
+  (opencode-request
+   connection
+   'GET
+   "/api/skill"
+   :timeout 30
+   :success (opencode-client--unwrap
+             (lambda (&rest args)
+               (funcall callback (plist-get args :data))))
+   :error (lambda (&rest args)
+            (let ((detail (opencode-client-format-error args)))
+              (message "OpenCode: failed to list skills%s"
+                       (if detail (format " (%s)" detail) ""))))))
+
+(defun nano/opencode--invoke-skill (connection session-id skill-id input)
+  "Invoke SKILL-ID in SESSION-ID with the optional typed INPUT.
+
+Sends one prompt carrying the skill attachment plus INPUT through
+CONNECTION, mirroring what the TUI submits for a skill."
+  (opencode-request
+   connection
+   'POST
+   (opencode-client--path "/api/session/%s/prompt" session-id)
+   :json `((text . ,input)
+           (skills . ,(vector `((id . ,skill-id))))
+           (resume . t))
+   :success (opencode-client--unwrap
+             (lambda (&rest _)
+               (message "OpenCode: invoked skill %s" skill-id)))
+   :error (lambda (&rest args)
+            (let ((detail (opencode-client-format-error args)))
+              (message "OpenCode: failed to invoke skill %s%s"
+                       skill-id
+                       (if detail (format " (%s)" detail) ""))))))
+
+(defun nano/opencode-skill ()
+  "Invoke an OpenCode agent skill in the current session.
+Lists the server's skills with GET /api/skill, asks for an optional
+input line, then sends one prompt carrying the skill attachment plus
+that input.  An empty input invokes the skill alone.  Bound to `, k'."
+  (interactive)
+  (require 'emacs-opencode)
+  (unless (derived-mode-p 'opencode-session-mode)
+    (user-error "Not in an OpenCode session buffer"))
+  (let* ((buffer (current-buffer))
+         (default-directory
+           (file-name-as-directory
+            (or (and opencode-session--session
+                     (opencode-session-directory opencode-session--session))
+                default-directory))))
+    (opencode-session--ensure-connection
+     (lambda (connection)
+       (let ((session-id (and opencode-session--session
+                              (opencode-session-id opencode-session--session))))
+         (if (null session-id)
+             (message "OpenCode: session has no ID")
+           (nano/opencode--fetch-skills
+            connection
+            (lambda (skills)
+              (when (buffer-live-p buffer)
+                (with-current-buffer buffer
+                  (if (null skills)
+                      (message "OpenCode: no skills available")
+                    (let* ((choices (nano/opencode--skill-choices skills))
+                           (skill-id
+                            (cdr (assoc (completing-read "OpenCode skill: "
+                                                         choices nil t)
+                                        choices)))
+                           (input
+                            (when skill-id
+                              (read-from-minibuffer
+                               "OpenCode skill input (optional): "
+                               nil nil nil
+                               'nano/opencode-skill-input-history))))
+                      (when skill-id
+                        (nano/opencode--invoke-skill
+                         connection session-id skill-id input))))))))))))))
+
+;; ---------------------------------------------------------------------
 ;; §28  Indentation  (global 2 spaces, Python 4)
 ;; ---------------------------------------------------------------------
 ;; Spaces everywhere (no TAB chars).  `setq-default' so file-local /
@@ -6249,3 +6382,4 @@ removes one redundant call."
  ;; If there is more than one, they won't work right.
  )
 (put 'erase-buffer 'disabled nil)
+(put 'downcase-region 'disabled nil)
