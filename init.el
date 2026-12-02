@@ -6505,19 +6505,20 @@ Extra keys ride on the package's own map; reload-safe by overwrite."
 ;;       `*org-brain*' under an overriding action (beats
 ;;       display-buffer-alist); a global overriding action would pin
 ;;       every display call — bug class documented at §21d.
-(defun nano/org-brain-pin-a (orig buffer-or-name &optional action frame)
+(defun nano/org-brain-pin-a (orig buffer-or-name &optional norecord)
   "Pin *org-brain* displays to their own window (around advice).
-ORIG/BUFFER-OR-NAME/ACTION/FRAME pass through; only the target
-name decides.  Splitting happens through stock
-`display-buffer-pop-up-window'; if a visualize window already
-exists on any frame, stock `pop-up-window' can still split instead
-of reusing — acceptable, org-brain keeps one buffer per brain and
-`SPC w' rebalances."
+ORIG is `pop-to-buffer-same-window', which on Emacs 31 takes
+(BUFFER-OR-NAME &optional NORECORD) — no ACTION/FRAME params;
+org-brain calls it with just the buffer.  Splitting happens
+through stock `display-buffer-pop-up-window'; if a visualize
+window already exists on any frame, stock `pop-up-window' can
+still split instead of reusing — acceptable, org-brain keeps one
+buffer per brain and `SPC w' rebalances."
   (if (equal (buffer-name (get-buffer buffer-or-name)) "*org-brain*")
       (let ((display-buffer-overriding-action
              '(display-buffer-pop-up-window)))
-        (funcall orig buffer-or-name action frame))
-    (funcall orig buffer-or-name action frame)))
+        (funcall orig buffer-or-name norecord))
+    (funcall orig buffer-or-name norecord)))
 (advice-add 'pop-to-buffer-same-window :around #'nano/org-brain-pin-a
             '((name . nano/org-brain-pin-a)))
 
