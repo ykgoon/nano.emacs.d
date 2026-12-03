@@ -6418,7 +6418,18 @@ removes one redundant call."
       org-brain-quit-after-goto nil
       ;; "files" trims the initial visualize prompt to file entries —
       ;; headline entries explode the list once a brain gets busy.
-      org-brain-visualize-default-choices 'files)
+      org-brain-visualize-default-choices 'files
+      ;; 32a1. Default mind-map view.  Plain visualize shows only the
+      ;;      centered entry + its immediate links, which reads as
+      ;;      "empty" on first visit; the mind-map tree is the expected
+      ;;      look.  Levels are buffer-local and RESET to the default
+      ;;      value whenever the visualized entry CHANGES
+      ;;      (org-brain.el:2389-2392), so the default must be a real
+      ;;      defvar default — set-default, not a let/setq-local.
+      ;;      `+' / `-' / `z' / `Z' (stock) grow/shrink per visit.
+      org-brain-visualizing-mind-map t)
+(set-default 'org-brain-mind-map-child-level 2)
+(set-default 'org-brain-mind-map-parent-level 1)
 
 (defun nano/org-brain-ensure-dirs ()
   "Create `org-brain-path' lazily, gated on `nano/org-directory'.
