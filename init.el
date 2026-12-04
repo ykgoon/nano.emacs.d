@@ -6506,7 +6506,83 @@ Extra keys ride on the package's own map; reload-safe by overwrite."
   (define-key org-brain-visualize-mode-map (kbd "RET")
               #'org-brain-visualize-entry-at-pt)
   (define-key org-brain-visualize-mode-map (kbd "?")
-              #'which-key-show-top-level))
+              #'which-key-show-top-level)
+  ;; `,': menu of entry actions (§32c4), mirroring how `,' is a leader
+  ;; in org/markdown buffers (§16/§20).  The stock single-key map
+  ;; already carries every command (p/c/f/r/o/d/…) — the menu is a
+  ;; which-key view of chosen stock keys, NOT a second keymap; keys
+  ;; dispatch straight to the same commands the bare letters hit.
+  (define-key org-brain-visualize-mode-map (kbd ",")
+              nano/org-brain-menu-map))
+
+;; 32c4. `,` menu — a curated view over the stock visualize map.
+;;       which-key needs a prefix keymap; this one rebinds each chosen
+;;       key to the SAME command the stock map binds it to, so
+;;       behavior is identical wherever you enter it.  which-key
+;;       displays it automatically as `, -' popups without any
+;;       hand-written labels (§4a rule).
+(defvar nano/org-brain-menu-map
+  (let ((m (make-sparse-keymap))
+        (actions
+         ;; key  command                        (stock key)
+         '(("f" org-brain-add-friendship)
+           ("c" org-brain-add-child)
+           ("p" org-brain-add-parent)
+           ("r" org-brain-add-resource)
+           ("R" org-brain-open-resource)
+           ("o" org-brain-goto-current)
+           ("O" org-brain-goto)
+           ("d" org-brain-delete-entry)
+           ("t" org-brain-set-title)
+           ("T" org-brain-set-tags)
+           ("n" org-brain-add-nickname)
+           ("N" org-brain-pin)
+           ("a" org-brain-visualize-attach)
+           ("A" org-brain-archive)
+           ("e" org-brain-annotate-edge)
+           ("w" org-brain-visualize-random)
+           ("W" org-brain-visualize-wander)
+           ("m" org-brain-visualize-mind-map)
+           ("+" org-brain-show-descendant-level)
+           ("-" org-brain-hide-descendant-level)
+           ("z" org-brain-show-ancestor-level)
+           ("Z" org-brain-hide-ancestor-level))))
+    (dolist (a actions)
+      (define-key m (kbd (nth 0 a)) (nth 1 a)))
+    ;; the original comma command: open the entry's org file (the
+    ;; binding `,` replaced).
+    (define-key m (kbd "e") (lambda ()
+                              (interactive)
+                              (call-interactively #'nano/org-brain-open-file)))
+    m))
+
+(defun nano/org-brain-open-file ()
+  "Open the org file of the entry under the cursor in `*org-brain*'.
+For file entries, `find-file'; for headline entries, find the file
+via org-id and jump to the headline so direct editing lands on the
+entry.  The visualize buffer stays open in its own window (pinned,
+§32c2), so the file window is stacked beside it."
+  (interactive)
+  (let ((entry (org-brain-entry-at-pt)))
+    (if (org-brain-filep entry)
+        (find-file (org-brain-entry-path entry))
+      (let* ((id (org-brain-entry-identifier entry))
+             (marker (org-id-find id t)))
+        (if marker
+            (progn
+              (switch-to-buffer (marker-buffer marker))
+              (goto-char marker)
+              (org-reveal))
+          (user-error "No file location found for %s"
+                      (org-brain-vis-title entry)))))))
+
+;; Menu labels via which-key keymap replacements — no hand-written
+;; label strings beyond naming keys (§4a).  Every entry IS a stock
+;; command so which-key auto-names them; `, e' (open org file) is the
+;; one custom command and gets its replacement here.
+(which-key-add-keymap-based-replacements
+  nano/org-brain-menu-map "e" "open entry org file")
+
 
 ;; 32c2. Window pinning.  `org-brain-visualize' ends with
 ;;       `pop-to-buffer-same-window' (line 2440).  §6f's scratch
@@ -6536,6 +6612,31 @@ buffer per brain and `SPC w' rebalances."
 (with-eval-after-load 'org-brain
   (nano/org-brain-seed-evil)
   (nano/org-brain-ensure-dirs))
+
+;; 32c3. Auto id refresh.  `org-id-locations' is loaded lazily from the
+;;       index file; headline IDs written after that load (or never
+;;       scanned) are invisible to `org-brain-entry-from-id', and any
+;;       #+BRAIN_CHILDREN: id:xxx links then resolve to nothing — the
+;;       "mind map shows nothing" YK hit 2026-12-03, fixed by hand with
+;;       `org-brain-update-id-locations'.  Auto-fix: :before advice on
+;;       `org-brain-visualize' rescans ONLY brain files every visualize
+;;       (`org-brain-update-id-locations' passes `org-brain-files' to
+;;       `org-id-update-id-locations', so non-brain org files with IDs
+;;       keep their existing locations).  Small brains are
+;;       milliseconds; also rebuilds the persist index so the next
+;;       cold session starts warm.  Advice carries the (name . …)
+;;       property, reload-safe per §32c2; ignore-errors so a missing
+;;       brain dir never blocks visualize.
+(defun nano/org-brain--refresh-ids-a (&rest _)
+  "Rescan brain-file IDs before each visualize (§32c3)."
+  (when (and (boundp 'org-brain-path)
+             (file-directory-p org-brain-path))
+    (require 'org-id)
+    (ignore-errors (org-brain-update-id-locations))))
+(with-eval-after-load 'org-brain
+  (advice-add 'org-brain-visualize :before
+              #'nano/org-brain--refresh-ids-a
+              '((name . nano/org-brain--refresh-ids-a))))
 
 ;; 32d. Completion — §21d ghost-highlight contract for entry prompts.
 ;;      `org-brain-completing-read' routes to plain `completing-read'
