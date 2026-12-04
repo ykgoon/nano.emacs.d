@@ -6133,8 +6133,22 @@ that input.  An empty input invokes the skill alone.  Bound to `, k'."
 (setq python-indent-offset 4
       python-indent-guess-indent-offset nil)
 (defun nano/python-set-tab-width ()
-  "Use 4-space tabs in Python buffers.  Named for reload safety."
-  (setq-local tab-width 4))
+  "Python buffer setup: 4-space tabs + maximum font-lock decoration.
+Buffer-local, so the nano `font-lock-maximum-decoration nil' global
+(vendored nano-defaults.el) stays flat for every other mode.  Python
+needs level-maximum to light keywords, builtins, constants,
+decorators, type hints and f-string interpolation (stock python.el
+regex font-lock, zero new packages).  Named for reload safety."
+  (setq-local tab-width 4)
+  (setq-local font-lock-maximum-decoration t))
+
+;; Python extras: `self'/`cls'/`mcs' pop as constants; dunder methods
+;; (`__init__' etc) get builtin face.  One extra search pass, negligible.
+(defvar nano/python-extra-keywords
+  '(("\\_<\\(self\\|cls\\|mcs\\)\\_>" 0 font-lock-constant-face)
+    ("\\_<__\\(?:[a-z]+\\)__\\_>" 0 font-lock-builtin-face)))
+(font-lock-add-keywords 'python-mode nano/python-extra-keywords)
+
 (remove-hook 'python-mode-hook #'nano/python-set-tab-width)
 (remove-hook 'python-ts-mode-hook #'nano/python-set-tab-width)
 (add-hook 'python-mode-hook #'nano/python-set-tab-width)
