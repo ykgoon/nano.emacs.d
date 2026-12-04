@@ -6578,14 +6578,18 @@ Extra keys ride on the package's own map; reload-safe by overwrite."
   (define-key org-brain-visualize-mode-map (kbd "RET")
               #'org-brain-visualize-entry-at-pt)
   (define-key org-brain-visualize-mode-map (kbd "?")
-              #'which-key-show-top-level)
-  ;; `,': menu of entry actions (§32c4), mirroring how `,' is a leader
-  ;; in org/markdown buffers (§16/§20).  The stock single-key map
-  ;; already carries every command (p/c/f/r/o/d/…) — the menu is a
-  ;; which-key view of chosen stock keys, NOT a second keymap; keys
-  ;; dispatch straight to the same commands the bare letters hit.
-  (define-key org-brain-visualize-mode-map (kbd ",")
-              nano/org-brain-menu-map))
+              #'which-key-show-top-level))
+
+(defun nano/org-brain-bind-comma ()
+  "Bind the §32c4 `,` menu on the evil states, buffer-locally.
+Same lesson as §23a (eww): a plain define-key on the mode map is
+shadowed by the evil state minor map — `,` resolved to the evil
+global fallback (nano/v0-show-major-mode) and the menu never ran.
+evil-local-set-key overrides per-buffer; runs from
+org-brain-visualize-mode-hook (mode map is local, so the hook is
+the idempotent carrier)."
+  (dolist (st '(normal visual motion))
+    (evil-local-set-key st (kbd ",") nano/org-brain-menu-map)))
 
 ;; 32c4. `,` menu — a curated view over the stock visualize map.
 ;;       which-key needs a prefix keymap; this one rebinds each chosen
@@ -6680,6 +6684,8 @@ buffer per brain and `SPC w' rebalances."
     (funcall orig buffer-or-name norecord)))
 (advice-add 'pop-to-buffer-same-window :around #'nano/org-brain-pin-a
             '((name . nano/org-brain-pin-a)))
+
+(add-hook 'org-brain-visualize-mode-hook #'nano/org-brain-bind-comma)
 
 (with-eval-after-load 'org-brain
   (nano/org-brain-seed-evil)
