@@ -4411,6 +4411,64 @@ changes still need SPC q r (nano load order)."
   ("a r"   'elfeed       "elfeed")
   ("a w w" 'eww          "eww")
   ("a w r" 'eww-readable "eww-readable"))
+;; 23a. eww `,` menu — curated browser ops (mirror §32c4 brain menu).
+;;      which-key needs a prefix keymap; this one rebinds each chosen
+;;      key to the SAME command the stock map binds it to, so behavior
+;;      is identical wherever you enter it. which-key auto-labels every
+;;      entry (they are stock commands); no hand-written labels.
+;;      Stock eww leaves `,` unbound, so nothing is replaced — a new
+;;      menu only. `b`/`f` = back/forward history (YK's ask), the rest
+;;      mirrors the stock letter keys where they overlap.
+(defvar nano/eww-menu-map
+  (let ((m (make-sparse-keymap))
+        (actions
+         ;; key  command                         (stock key)
+         '(("b" eww-back-url)                   ; history back
+           ("f" eww-forward-url)                ; history forward
+           ("g" eww-reload)                     ; reload page
+           ("G" eww)                            ; new URL / search
+           ("n" eww-next-url)                   ; link header: next
+           ("p" eww-previous-url)               ; link header: prev
+           ("u" eww-up-url)                     ; link header: up
+           ("t" eww-top-url)                    ; link header: top
+           ("o" shr-browse-url)                 ; follow link at point
+           ("O" eww-open-in-new-buffer)         ; open URL in new buffer
+           ("&" eww-browse-with-external-browser)
+           ("d" eww-download)
+           ("c" eww-copy-page-url)              ; copy current URL
+           ("w" eww-copy-page-url)              ; stock `w` kept too
+           ("A" eww-copy-alternate-url)
+           ("v" eww-view-source)
+           ("R" eww-readable)
+           ("H" eww-list-histories)
+           ("B" eww-list-bookmarks)
+           ("M" eww-add-bookmark)               ; mnemonic: Mark bookmark
+           ("s" eww-switch-to-buffer)
+           ("S" eww-list-buffers)
+           ("C" url-cookie-list)
+           ("F" eww-toggle-fonts)
+           ("D" eww-toggle-paragraph-direction)
+           ("i" shr-next-link)                  ; next link (TAB alias)
+           ("I" shr-previous-link)              ; prev link
+           ("q" quit-window))))
+    (dolist (a actions)
+      (define-key m (kbd (nth 0 a)) (nth 1 a)))
+    m))
+
+(defun nano/eww-setup ()
+  "Seed eww-mode with evil normal state and the comma menu.
+Runs from eww-mode-hook; idempotent under reloads.  The menu is
+bound buffer-locally on the evil states (evil-local-set-key, S16
+pattern) so it shadows the evil-global comma fallback
+(nano/v0-show-major-mode, S16a): a plain define-key on
+eww-mode-map loses to the evil state minor map."
+  (evil-set-initial-state 'eww-mode 'normal)
+  (evil-local-set-key 'normal (kbd ",") nano/eww-menu-map)
+  (evil-local-set-key 'visual (kbd ",") nano/eww-menu-map)
+  (evil-local-set-key 'motion (kbd ",") nano/eww-menu-map))
+(add-hook 'eww-mode-hook #'nano/eww-setup)
+
+
 
 ;; 23a0. Evil-collection truce — deterministic nano keys.
 ;;      Collection setup binds theme ids by default keys in elfeed maps
