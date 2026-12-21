@@ -4405,6 +4405,10 @@ changes still need SPC q r (nano load order)."
 ;; leader.  Spacemacs `evilified' extras below re-bound explicitly.
 (straight-use-package 'elfeed)
 (straight-use-package 'elfeed-protocol)
+;; Explicit: elfeed-goodies' Package-Requires is not captured by straight
+;; (its source has no Version header), so its dependencies are lost.
+(straight-use-package 'powerline)
+(straight-use-package 'popwin)
 (straight-use-package 'elfeed-goodies)
 
 (nano/leader-keys
